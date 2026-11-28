@@ -1,0 +1,213 @@
+@import "tailwindcss";
+
+/* NiagaQuest uses one fixed visual system: Modern. */
+:root {
+  --background: #42478B;
+  --foreground: #F3EFE6;
+  --nq-primary: #292D62;
+  --nq-accent: #B67DDB;
+  --nq-surface: #363B78;
+  --nq-border: #B67DDB;
+  --nq-dark: #292D62;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-nq-primary: var(--nq-primary);
+  --color-nq-accent: var(--nq-accent);
+  --color-nq-surface: var(--nq-surface);
+  --color-nq-border: var(--nq-border);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.nq-game-shell {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* Map legacy game surfaces onto the fixed Modern indigo palette. */
+.nq-game-shell [class*="bg-[#0B1220]"],
+.nq-game-shell [class*="bg-[#050B14]"],
+.nq-game-shell [class*="bg-[#101725]"],
+.nq-game-shell [class*="bg-[#101B2D]"],
+.nq-game-shell [class*="bg-[#10152D]"],
+.nq-game-shell [class*="bg-[#0B1422]"],
+.nq-game-shell [class*="bg-[#0D1422]"],
+.nq-game-shell [class*="bg-[#0D142B]"],
+.nq-game-shell [class*="bg-[#111B29]"],
+.nq-game-shell [class*="bg-[#172438]"],
+.nq-game-shell [class*="bg-[#172B40]"],
+.nq-game-shell [class*="bg-[#1A2536]"],
+.nq-game-shell [class*="bg-[#1C2342]"],
+.nq-game-shell [class*="bg-[#202B3D]"],
+.nq-game-shell [class*="bg-[#202D40]"],
+.nq-game-shell [class*="bg-[#26374B]"],
+.nq-game-shell [class*="bg-[#29384D]"],
+.nq-game-shell [class*="bg-[#263F52]"],
+.nq-game-shell [class*="bg-[#303D50]"] {
+  background-color: #292D62 !important;
+}
+
+/* Replace legacy cyan, sky and amber accents with the orchid accent. */
+.nq-game-shell [class*="bg-amber-"]:not([class*="/"]),
+.nq-game-shell [class*="bg-cyan-"]:not([class*="/"]),
+.nq-game-shell [class*="bg-sky-"]:not([class*="/"]) {
+  background-color: #B67DDB !important;
+}
+
+.nq-game-shell [class*="bg-amber-"][class*="/"],
+.nq-game-shell [class*="bg-cyan-"][class*="/"],
+.nq-game-shell [class*="bg-sky-"][class*="/"] {
+  background-color: rgb(182 125 219 / 18%) !important;
+}
+
+.nq-game-shell [class*="text-amber-"],
+.nq-game-shell [class*="text-cyan-"],
+.nq-game-shell [class*="text-sky-"] {
+  color: #E3C9F2 !important;
+}
+
+.nq-game-shell [class*="border-amber-"],
+.nq-game-shell [class*="border-cyan-"],
+.nq-game-shell [class*="border-sky-"] {
+  border-color: #B67DDB !important;
+}
+
+/* Keep text readable on the indigo surfaces. */
+.nq-game-shell [class*="text-slate-100"],
+.nq-game-shell [class*="text-slate-200"],
+.nq-game-shell [class*="text-slate-300"],
+.nq-game-shell [class*="text-slate-400"],
+.nq-game-shell [class*="text-white"] {
+  color: #F3EFE6 !important;
+}
+
+.nq-game-shell [class*="border-slate-"] {
+  border-color: #777DB5 !important;
+}
+
+/* Lobby uses the same Modern palette as the game screen. */
+.nq-lobby-shell {
+  min-height: 100vh;
+  background: #42478B;
+  color: #F3EFE6;
+}
+
+.nq-lobby-shell [class*="bg-[#10152D]"] {
+  background-color: #292D62 !important;
+}
+
+.nq-lobby-shell [class*="bg-[#1C2342]"] {
+  background-color: #363B78 !important;
+}
+
+.nq-lobby-shell [class*="bg-amber-"],
+.nq-lobby-shell [class*="bg-indigo-"] {
+  background-color: #B67DDB !important;
+}
+
+.nq-lobby-shell [class*="text-amber-"],
+.nq-lobby-shell [class*="text-indigo-"] {
+  color: #E3C9F2 !important;
+}
+
+.nq-lobby-shell [class*="text-slate-"]:not([class*="text-slate-950"]) {
+  color: #D5D2EA !important;
+}
+
+.nq-lobby-shell [class*="border-slate-"] {
+  border-color: #777DB5 !important;
+}
+
+.nq-lobby-shell input:focus {
+  border-color: #B67DDB !important;
+}
+
+.nq-lobby-shell button[class*="bg-indigo-"] {
+  color: #292D62 !important;
+}
+
+/* High-contrast plot colours for the Modern board. */
+.nq-plot {
+  border-width: 1px;
+  color: var(--nq-plot-foreground);
+}
+
+.nq-plot--scenario {
+  --nq-plot-foreground: #FFFFFF;
+  background: #454C91;
+  border-color: #AAB2F0;
+}
+
+.nq-plot--investment {
+  --nq-plot-foreground: #FFFFFF;
+  background: #246B78;
+  border-color: #8BD4D7;
+}
+
+.nq-plot--business {
+  --nq-plot-foreground: #FFFFFF;
+  background: #70518F;
+  border-color: #C5A5E8;
+}
+
+.nq-plot--reward,
+.nq-plot--start,
+.nq-plot--finish {
+  --nq-plot-foreground: #FFFFFF;
+  background: #39745D;
+  border-color: #91D0AE;
+}
+
+.nq-plot--penalty {
+  --nq-plot-foreground: #FFFFFF;
+  background: #914F69;
+  border-color: #E3A0B7;
+}
+
+.nq-plot__meta,
+.nq-plot__arrow,
+.nq-plot__icon,
+.nq-plot__title {
+  color: var(--nq-plot-foreground);
+}
+
+.nq-plot__tag {
+  background: #E3C9F2;
+  color: #292D62;
+}
+
+@keyframes nq-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

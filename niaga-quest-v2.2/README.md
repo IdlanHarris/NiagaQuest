@@ -1,0 +1,79 @@
+# NiagaQuest
+
+**Project version: v2.2.3 (Part 5 checkpoint)**
+
+NiagaQuest is a browser-based business learning board game built with Next.js, React and TypeScript.
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`.
+
+## Available routes
+
+- `/` — project landing page
+- `/lobby` — game lobby
+- `/game` — main board game
+- `/admin` — Admin Controller dashboard
+
+## Current project state — v2.2.3 Part 5
+
+- Existing game flow, player turns, scenario handling, rewards, penalties, investment system and Admin Controller retained.
+- Board allocation updated to 13 Scenario, 8 Investment, 6 Business Opportunity, 4 Reward and 4 Penalty plots.
+- Normal plot category removed.
+- Two new unique scenarios added to support the 13 scenario spaces.
+- Business Opportunity plots are currently board placeholders. Business ownership, operating costs and income mechanics are scheduled for Part 4.
+- Plot colours have been differentiated with high-contrast foreground text while retaining the existing indigo/purple visual direction.
+- Each new game randomly assigns 13 unique scenarios to the 13 scenario plots.
+- Each new game randomly assigns 8 unique Malaysian companies to the 8 investment plots; company assignment and fictional share prices remain fixed during that game.
+- Scenario and company assignments are regenerated when the game is restarted.
+- Runtime scenario assignments are passed to both the board display and landing-resolution logic, so the displayed plot and opened scenario always match.
+
+## Current board allocation
+
+| Plot type | Count |
+|---|---:|
+| Scenario | 13 |
+| Investment | 8 |
+| Business Opportunity | 6 |
+| Reward | 4 |
+| Penalty | 4 |
+| **Total** | **35** |
+
+## Versioning
+
+Patch-level development updates increment the final version number: v2.2.1, v2.2.2, v2.2.3, and so on. v2.2.3 is being delivered in tested development checkpoints.
+
+## v2.2.3 Part 3 — Custom Share Purchasing
+- Human players can enter any positive whole-number share quantity.
+- The investment modal previews the total purchase cost and remaining cash before confirmation.
+- Purchases are limited by available cash and the 1,000-share per-company cap.
+- Players can confirm or cancel before the turn proceeds.
+- The reducer validates quantity, price, cash and the holding cap; NPC automatic purchases remain unchanged.
+
+## v2.2.3 Part 4 — Business Opportunity System
+
+- Added six configurable business assets with purchase prices and net income per completed round.
+- Players can purchase an unowned business when landing on its plot, provided they have enough cash.
+- Each business can have one owner; players may own multiple different businesses.
+- Business income is automatically paid when the game advances to the next round.
+- Business ownership and cumulative income are available from the Businesses portfolio.
+- Owned business plots display the owner's name on the board.
+- NPCs automatically purchase an available business only when they can pay and retain at least RM200 cash.
+- Restarting the game clears all business ownership and income history.
+
+Business income values are net of routine operating costs. No rent is charged when another player lands on an owned business.
+
+
+## v2.2.3 Part 5 — Game Balance and Final Scoring
+
+- Integrated final standings across achievement points, cash, investment holdings and business ownership.
+- Final net worth is remaining cash plus current market value of investment shares plus the purchase value of owned businesses.
+- Every RM100 of final net worth contributes 1 financial point.
+- Finish bonuses reward race progress without overriding the strategy/economy: 1st +10, 2nd +8, 3rd +6, 4th +4, 5th +2.
+- Final ranking uses total score; ties are broken by higher net worth, then earlier finish order.
+- The results screen shows the champion, score breakdown, final net worth and remaining cash.

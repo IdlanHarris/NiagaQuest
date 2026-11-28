@@ -1,0 +1,1198 @@
+
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import GameBoard from "@/components/game/GameBoard";
+import ScenarioPopup from "@/components/game/ScenarioPopup";
+import PresentationPanel from "@/components/game/PresentationPanel";
+import TurnIndicator from "@/components/game/TurnIndicator";
+import PlotNotification from "@/components/game/PlotNotification";
+import FinalResults from "@/components/game/FinalResults";
+import InvestmentModal from "@/components/game/InvestmentModal";
+import BusinessOpportunityModal from "@/components/game/BusinessOpportunityModal";
+import { useGameReducer } from "@/hooks/useGameReducer";
+
+import { initialGameState } from "@/lib/initialGame";
+import {
+  createInvestmentMarket,
+  INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER,
+  INVESTMENT_NPC_AUTO_PURCHASE_SHARES,
+} from "@/data/investmentConfig";
+import { malaysianCompanies } from "@/data/malaysianCompanies";
+import {
+  BOARD_FINISH_POSITION,
+  BOARD_START_POSITION,
+} from "@/lib/board";
+import { scenarios } from "@/lib/scenarios";
+import { createScenarioBoard } from "@/data/scenarioConfig";
+import { BUSINESS_OPPORTUNITIES, BUSINESS_NPC_MINIMUM_CASH_RESERVE } from "@/data/businessConfig";
+import {
+  clampBoardPosition,
+  calculateDiceDestination,
+  getMovementPath,
+} from "@/lib/gameMovement";
+
+import type { InvestmentMarketEntry, Scenario, Vote, VoteChoice } from "@/types/game";
+
+type PlotNotice = {
+  title: string;
+  description: string;
+  moneyChange: number;
+  scoreChange: number;
+  movementChange: number;
+  kind: "reward" | "penalty" | "movement" | "investment" | "business";
+};
+
+type VoteResult = {
+  votes: Vote[];
+  approved: boolean;
+};
+
+export default function GamePage() {
+  const [gameState, dispatch] = useGameReducer();
+
+  const {
+    players,
+    currentPlayerIndex,
+    turnSequence,
+    round,
+    businessOwnerships,
+  } = gameState;
+  const npcTurnStartedRef = useRef<string | null>(null);
+  const rollDiceRef = useRef<(isAutomatic?: boolean) => Promise<void>>(
+    async () => {}
+  );
+
+  const [diceResult, setDiceResult] = useState<number | null>(null);
+  const [nextPosition, setNextPosition] = useState<number | null>(null);
+
+  const [isRolling, setIsRolling] = useState(false);
+  const [isMoving, setIsMoving] = useState(false);
+
+  const [currentScenario, setCurrentScenario] =
+    useState<Scenario | null>(null);
+
+  const [showScenarioPopup, setShowScenarioPopup] = useState(true);
+  const [showPresentation, setShowPresentation] = useState(false);
+  const [plotNotice, setPlotNotice] = useState<PlotNotice | null>(null);
+  const [gameBoardPlots, setGameBoardPlots] = useState(() => createScenarioBoard());
+  const [investmentMarket, setInvestmentMarket] = useState<InvestmentMarketEntry[]>(
+    () => createInvestmentMarket()
+  );
+  const [investmentModal, setInvestmentModal] = useState<{
+    mode: "market" | "portfolio";
+    marketEntry?: InvestmentMarketEntry;
+  } | null>(null);
+  const [businessModal, setBusinessModal] = useState<{
+    mode: "purchase" | "portfolio";
+    businessId?: string;
+  } | null>(null);
+
+  // Scenario evaluation state. 
+  const [isVoting, setIsVoting] = useState(false);
+  const [voteResult, setVoteResult] = useState<VoteResult | null>(null);
+
+  // Stores a rejected scenario for the player's next turn.
+  const [pendingRetry, setPendingRetry] = useState<{
+    playerId: string;
+    scenario: Scenario;
+  } | null>(null);
+
+  const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
+
+  const activePlayer = players[currentPlayerIndex];
+
+  const humanPlayer = players.find(
+    (player) => player.type === "human"
+  );
+
+  const allPlayersFinished =
+    players.length > 0 &&
+    players.every((player) => player.status === "finished");
+
+  const gameStatus =
+    allPlayersFinished ? "Completed" :
+    isRolling ? "Rolling dice" :
+    isMoving ? "Player moving" :
+    isVoting
+      ? activePlayer?.type === "npc"
+        ? "Your vote needed"
+        : "NPC voting"
+      :
+    voteResult
+      ? voteResult.approved
+        ? "Scenario approved"
+        : "Scenario rejected"
+      :
+    showPresentation ? "Presentation" :
+    currentScenario ? "Scenario encounter" :
+    investmentModal ? (investmentModal.mode === "market" ? "Investment market" : "Portfolio") :
+    businessModal ? (businessModal.mode === "purchase" ? "Business opportunity" : "Business portfolio") :
+    plotNotice ? "Plot effect" :
+    activePlayer?.type === "npc" ? "NPC turn" : "Your turn";
+
+  // Publish the current game state to the separate /admin tab. This bridge
+  // intentionally works only between tabs in the same browser and device.
+  useEffect(() => {
+    window.localStorage.setItem(
+      "niagaquest-admin-snapshot",
+      JSON.stringify({
+        players,
+        currentPlayerIndex,
+        round,
+        gameStatus,
+        isRolling,
+        isMoving,
+        microphoneEnabled,
+        pendingRetry: pendingRetry
+          ? { playerId: pendingRetry.playerId, scenario: pendingRetry.scenario }
+          : null,
+      })
+    );
+  }, [
+    players,
+    currentPlayerIndex,
+    round,
+    gameStatus,
+    isRolling,
+    isMoving,
+    microphoneEnabled,
+    pendingRetry,
+  ]);
+
+  // Receive commands from the admin tab and apply them to this game session.
+  useEffect(() => {
+    function handleAdminCommand(event: StorageEvent) {
+      if (event.key !== "niagaquest-admin-command" || !event.newValue) return;
+
+      let command: {
+        id?: string;
+        type?: string;
+        playerId?: string;
+        destination?: number;
+        scenarioId?: string;
+      };
+
+      try {
+        command = JSON.parse(event.newValue);
+      } catch {
+        return;
+      }
+
+      if (!command.id) return;
+
+      switch (command.type) {
+        case "move-player":
+          if (command.playerId && typeof command.destination === "number") {
+            applyAdminPosition(command.playerId, command.destination);
+          }
+          break;
+        case "reset-player":
+          if (command.playerId) resetAdminPlayer(command.playerId);
+          break;
+        case "simulate-retry":
+          if (command.playerId && command.scenarioId) {
+            simulateRejectedScenario(command.playerId, command.scenarioId);
+          }
+          break;
+        case "clear-retry":
+          clearPendingRetry();
+          break;
+        case "toggle-microphone":
+          setMicrophoneEnabled((enabled) => !enabled);
+          break;
+      }
+
+      window.localStorage.setItem(
+        "niagaquest-admin-ack",
+        JSON.stringify({ id: command.id, at: Date.now() })
+      );
+      window.localStorage.removeItem("niagaquest-admin-command");
+    }
+
+    window.addEventListener("storage", handleAdminCommand);
+    return () => window.removeEventListener("storage", handleAdminCommand);
+  });
+
+  // Reopen a rejected scenario when its original player gets another turn.
+  // The player retries from the same plot without rolling the dice again.
+  useEffect(() => {
+    if (!pendingRetry || activePlayer?.id !== pendingRetry.playerId) return;
+
+    const timer = window.setTimeout(() => {
+      setCurrentScenario(pendingRetry.scenario);
+      setShowScenarioPopup(true);
+      setShowPresentation(false);
+      setIsVoting(false);
+      setVoteResult(null);
+      setPendingRetry(null);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [activePlayer?.id, pendingRetry]);
+
+  // Automatically run NPC turns. The human player still rolls manually.
+  useEffect(() => {
+    if (
+      activePlayer?.type !== "npc" ||
+      activePlayer?.status === "finished" ||
+      currentScenario ||
+      plotNotice ||
+      investmentModal ||
+      businessModal ||
+      isRolling ||
+      isMoving ||
+      diceResult !== null ||
+      isVoting ||
+      voteResult ||
+      pendingRetry?.playerId === activePlayer?.id
+    ) {
+      return;
+    }
+
+    const turnKey = `${turnSequence}:${activePlayer.id}`;
+
+    if (npcTurnStartedRef.current === turnKey) return;
+
+    const timer = window.setTimeout(() => {
+      if (npcTurnStartedRef.current === turnKey) return;
+
+      npcTurnStartedRef.current = turnKey;
+      void rollDiceRef.current(true);
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activePlayer?.id,
+    activePlayer?.type,
+    activePlayer?.status,
+    turnSequence,
+    currentScenario,
+    plotNotice,
+    investmentModal,
+    businessModal,
+    isRolling,
+    isMoving,
+    diceResult,
+    isVoting,
+    voteResult,
+    pendingRetry,
+  ]);
+
+  function wait(milliseconds: number) {
+    return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  }
+
+
+  function finishTurn() {
+    setCurrentScenario(null);
+    setShowScenarioPopup(false);
+    setShowPresentation(false);
+    setIsVoting(false);
+    setVoteResult(null);
+    setDiceResult(null);
+    setNextPosition(null);
+    setIsRolling(false);
+    setIsMoving(false);
+
+    dispatch({ type: "FINISH_TURN" });
+  }
+
+  async function movePlayerTo(
+    destination: number,
+    fromPosition: number
+  ) {
+    const boundedDestination = clampBoardPosition(destination);
+
+    setNextPosition(boundedDestination);
+    setIsMoving(true);
+
+    const movementPath = getMovementPath(
+      fromPosition,
+      boundedDestination
+    );
+
+    for (const position of movementPath) {
+      await wait(400);
+
+      dispatch({
+        type: "MOVE_PLAYER_STEP",
+        playerIndex: currentPlayerIndex,
+        position,
+      });
+    }
+
+    setIsMoving(false);
+
+    return boundedDestination;
+  }
+
+  async function showPlotResult(notice: PlotNotice) {
+    setPlotNotice(notice);
+    await wait(2400);
+    setPlotNotice(null);
+  }
+
+  async function resolveInvestmentPlot(plotId: number): Promise<boolean> {
+    const marketEntry = investmentMarket.find((entry) => entry.plotId === plotId);
+
+    if (!marketEntry) {
+      await showPlotResult({
+        title: "Investment market unavailable",
+        description: "The company market could not be loaded. Please restart the game.",
+        moneyChange: 0,
+        scoreChange: 0,
+        movementChange: 0,
+        kind: "investment",
+      });
+      return true;
+    }
+
+    if (activePlayer?.type === "human") {
+      setInvestmentModal({ mode: "market", marketEntry });
+      return false;
+    }
+
+    if (activePlayer?.type === "npc") {
+      const holding = activePlayer.investments.find(
+        (item) => item.companyId === marketEntry.companyId
+      );
+      const ownedShares = holding?.shares ?? 0;
+      const canPurchase =
+        activePlayer.money >= marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES &&
+        ownedShares + INVESTMENT_NPC_AUTO_PURCHASE_SHARES <= INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER;
+      const companyName = malaysianCompanies.find((company) => company.id === marketEntry.companyId)?.shortName ?? marketEntry.companyId;
+
+      if (canPurchase) {
+        dispatch({
+          type: "BUY_INVESTMENT_SHARES",
+          playerId: activePlayer.id,
+          companyId: marketEntry.companyId,
+          sharePrice: marketEntry.sharePrice,
+          shares: INVESTMENT_NPC_AUTO_PURCHASE_SHARES,
+        });
+        await showPlotResult({
+          title: "NPC investment completed",
+          description: `${activePlayer.name} automatically purchased ${INVESTMENT_NPC_AUTO_PURCHASE_SHARES} shares in ${companyName} for RM${(marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES).toLocaleString("en-MY")} (RM${marketEntry.sharePrice} per share).`,
+          moneyChange: -(marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES),
+          scoreChange: 0,
+          movementChange: 0,
+          kind: "investment",
+        });
+      } else {
+        const reason = ownedShares >= INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER
+          ? "the maximum holding of 1,000 shares has been reached"
+          : `there is not enough cash to purchase ${INVESTMENT_NPC_AUTO_PURCHASE_SHARES} shares`;
+        await showPlotResult({
+          title: "NPC did not invest",
+          description: `${activePlayer.name} could not purchase shares because ${reason}.`,
+          moneyChange: 0,
+          scoreChange: 0,
+          movementChange: 0,
+          kind: "investment",
+        });
+      }
+    }
+
+    return true;
+  }
+
+  async function resolveBusinessPlot(plotId: number): Promise<boolean> {
+    const business = BUSINESS_OPPORTUNITIES.find((item) => item.plotId === plotId);
+    if (!business || !activePlayer) return true;
+
+    const existingOwnership = businessOwnerships.find((item) => item.businessId === business.id);
+    if (existingOwnership) {
+      const ownerName = players.find((player) => player.id === existingOwnership.ownerPlayerId)?.name ?? "another player";
+      await showPlotResult({
+        title: `${business.name} is already owned`,
+        description: `${ownerName} owns this business and receives RM${business.netIncomePerRound.toLocaleString("en-MY")} in net income at the end of each completed round. No purchase is available on this visit.`,
+        moneyChange: 0,
+        scoreChange: 0,
+        movementChange: 0,
+        kind: "business",
+      });
+      return true;
+    }
+
+    if (activePlayer.type === "human") {
+      setBusinessModal({ mode: "purchase", businessId: business.id });
+      return false;
+    }
+
+    const canNpcPurchase = activePlayer.money - business.purchasePrice >= BUSINESS_NPC_MINIMUM_CASH_RESERVE;
+    if (canNpcPurchase) {
+      dispatch({ type: "BUY_BUSINESS", playerId: activePlayer.id, businessId: business.id });
+      await showPlotResult({
+        title: `${activePlayer.name} purchased ${business.name}`,
+        description: `${activePlayer.name} paid RM${business.purchasePrice.toLocaleString("en-MY")} and will receive RM${business.netIncomePerRound.toLocaleString("en-MY")} net income after each completed round.`,
+        moneyChange: -business.purchasePrice,
+        scoreChange: 0,
+        movementChange: 0,
+        kind: "business",
+      });
+    } else {
+      await showPlotResult({
+        title: `${activePlayer.name} passed on the business`,
+        description: `The purchase costs RM${business.purchasePrice.toLocaleString("en-MY")}. NPCs keep a minimum cash reserve of RM${BUSINESS_NPC_MINIMUM_CASH_RESERVE.toLocaleString("en-MY")} and did not have enough available funds.`,
+        moneyChange: 0,
+        scoreChange: 0,
+        movementChange: 0,
+        kind: "business",
+      });
+    }
+    return true;
+  }
+
+  function buyBusiness(businessId: string) {
+    if (!activePlayer || activePlayer.type !== "human") return;
+    const business = BUSINESS_OPPORTUNITIES.find((item) => item.id === businessId);
+    const alreadyOwned = businessOwnerships.some((item) => item.businessId === businessId);
+    if (!business || alreadyOwned || activePlayer.money < business.purchasePrice) return;
+
+    dispatch({ type: "BUY_BUSINESS", playerId: activePlayer.id, businessId });
+    setBusinessModal(null);
+    finishTurn();
+  }
+
+  function closeBusinessModal() {
+    const shouldFinishTurn = businessModal?.mode === "purchase";
+    setBusinessModal(null);
+    if (shouldFinishTurn) finishTurn();
+  }
+
+  function buyInvestmentShares(shares: number) {
+    if (!investmentModal?.marketEntry || !activePlayer) return;
+
+    dispatch({
+      type: "BUY_INVESTMENT_SHARES",
+      playerId: activePlayer.id,
+      companyId: investmentModal.marketEntry.companyId,
+      sharePrice: investmentModal.marketEntry.sharePrice,
+      shares,
+    });
+  }
+
+  function closeInvestmentModal() {
+    const shouldFinishTurn = investmentModal?.mode === "market";
+    setInvestmentModal(null);
+    if (shouldFinishTurn) finishTurn();
+  }
+
+  async function resolveLanding(position: number) {
+    const landedPlot = gameBoardPlots[position - 1];
+
+    if (!landedPlot) {
+      finishTurn();
+      return;
+    }
+
+    // Scenario plots pause the turn and open the scenario popup.
+    if (landedPlot.type === "scenario") {
+      const existingScenario = scenarios.find(
+        (scenario) => scenario.id === landedPlot.scenarioId
+      );
+
+      const fallbackScenario: Scenario = {
+        id: landedPlot.scenarioId ?? `plot-${landedPlot.id}`,
+        title: landedPlot.title,
+        description: landedPlot.description,
+        question: `How would you handle this situation as an entrepreneur: ${landedPlot.description}`,
+        npcAnswer:
+          "I would assess the situation, identify the main risks, consider practical alternatives and implement a solution that supports the business.",
+      };
+
+      setCurrentScenario(existingScenario ?? fallbackScenario);
+      setShowScenarioPopup(true);
+      return;
+    }
+
+    if (landedPlot.type === "investment") {
+      const shouldContinue = await resolveInvestmentPlot(landedPlot.id);
+      if (shouldContinue) finishTurn();
+      return;
+    }
+
+    if (landedPlot.type === "business") {
+      const shouldContinue = await resolveBusinessPlot(landedPlot.id);
+      if (shouldContinue) finishTurn();
+      return;
+    }
+
+    const effect = landedPlot.effect;
+    const moneyChange = effect?.money ?? 0;
+    const scoreChange = effect?.score ?? 0;
+    const movementChange = effect?.movement ?? 0;
+
+    // Apply money and score effects to the active player.
+    if (moneyChange !== 0 || scoreChange !== 0) {
+      
+      dispatch({
+        type: "APPLY_PLAYER_EFFECT",
+        playerIndex: currentPlayerIndex,
+        moneyChange,
+        scoreChange,
+      });
+
+      await showPlotResult({
+        title: landedPlot.title,
+        description: landedPlot.description,
+        moneyChange,
+        scoreChange,
+        movementChange: 0,
+        kind: landedPlot.type === "reward" ? "reward" : "penalty",
+      });
+    }
+
+    // Apply a normal plot's movement modifier once.
+    if (movementChange !== 0) {
+      const adjustedPosition = Math.max(
+        BOARD_START_POSITION,
+        Math.min(position + movementChange, BOARD_FINISH_POSITION)
+      );
+
+      await showPlotResult({
+        title: landedPlot.title,
+        description: landedPlot.description,
+        moneyChange: 0,
+        scoreChange: 0,
+        movementChange,
+        kind: "movement",
+      });
+
+      if (adjustedPosition !== position) {
+        const finalPosition = await movePlayerTo(
+          adjustedPosition,
+          position
+        );
+
+        // Do not chain another movement modifier from the plot reached by
+        // this bonus movement. Resolve a scenario there if one is reached.
+        const finalPlot = gameBoardPlots[finalPosition - 1];
+
+        if (finalPlot?.type === "scenario") {
+          const matchedScenario = scenarios.find(
+            (scenario) => scenario.id === finalPlot.scenarioId
+          );
+
+          setCurrentScenario(
+            matchedScenario ?? {
+              id: finalPlot.scenarioId ?? `plot-${finalPlot.id}`,
+              title: finalPlot.title,
+              description: finalPlot.description,
+              question: `How would you handle this situation as an entrepreneur: ${finalPlot.description}`,
+              npcAnswer:
+                "I would assess the situation, identify the main risks, consider practical alternatives and implement a solution that supports the business.",
+            }
+          );
+
+          setShowScenarioPopup(true);
+          return;
+        }
+
+        // Resolve money and score on the space reached by bonus movement.
+        // Movement modifiers are deliberately not chained.
+        if (finalPlot?.type === "investment") {
+          const shouldContinue = await resolveInvestmentPlot(finalPlot.id);
+          if (!shouldContinue) return;
+        }
+
+        if (finalPlot?.type === "business") {
+          const shouldContinue = await resolveBusinessPlot(finalPlot.id);
+          if (!shouldContinue) return;
+        }
+
+        if (
+          finalPlot &&
+          (finalPlot.type === "reward" || finalPlot.type === "penalty")
+        ) {
+          const finalMoneyChange = finalPlot.effect?.money ?? 0;
+          const finalScoreChange = finalPlot.effect?.score ?? 0;
+
+          if (finalMoneyChange !== 0 || finalScoreChange !== 0) {
+            
+            dispatch({
+              type: "APPLY_PLAYER_EFFECT",
+              playerIndex: currentPlayerIndex,
+              moneyChange: finalMoneyChange,
+              scoreChange: finalScoreChange,
+            });
+
+            await showPlotResult({
+              title: finalPlot.title,
+              description: finalPlot.description,
+              moneyChange: finalMoneyChange,
+              scoreChange: finalScoreChange,
+              movementChange: 0,
+              kind: finalPlot.type,
+            });
+          }
+        }
+      }
+    }
+
+    finishTurn();
+  }
+
+  async function rollDice(isAutomatic = false) {
+    if (
+      (activePlayer?.type === "npc" && !isAutomatic) ||
+      (activePlayer?.type === "human" && isAutomatic) ||
+      isRolling ||
+      isMoving ||
+      diceResult !== null ||
+      currentScenario ||
+      plotNotice ||
+      investmentModal ||
+      businessModal ||
+      !activePlayer ||
+      pendingRetry?.playerId === activePlayer.id
+    ) {
+      return;
+    }
+
+    const result = Math.floor(Math.random() * 6) + 1;
+    const startingPosition = activePlayer.position;
+
+    const destination = calculateDiceDestination(
+      startingPosition,
+      result
+    );
+
+    // Roll first. Do not reveal the destination until the dice stops.
+    setNextPosition(null);
+    setIsRolling(true);
+
+    await wait(3000);
+
+    setDiceResult(result);
+    setIsRolling(false);
+
+    await wait(250);
+
+    setNextPosition(destination);
+
+    await wait(450);
+
+    await movePlayerTo(destination, startingPosition);
+    await resolveLanding(destination);
+  }
+
+  // Keep the latest roll handler available to the automatic NPC-turn effect.
+  useEffect(() => {
+    rollDiceRef.current = rollDice;
+  });
+
+  function createNpcVotes(answer: string, npcVoters: typeof players): Vote[] {
+    const words = answer.toLowerCase().match(/[a-z]+/g) ?? [];
+    const wordSet = new Set(words);
+
+    const roleKeywords = [
+      // Finance
+      ["cost", "budget", "profit", "supplier", "negotiate", "expense", "price"],
+      // Marketing and customers
+      ["customer", "quality", "satisfaction", "market", "feedback", "brand", "sales"],
+      // Operations
+      ["implement", "process", "staff", "resource", "step", "operation", "manage"],
+      // Innovation
+      ["innovation", "technology", "creative", "new", "different", "develop", "improve"],
+      // Sustainability
+      ["sustainability", "environment", "waste", "ethical", "long", "responsible", "community"],
+    ];
+
+    return npcVoters.map((voter) => {
+      const npcIndex = players
+        .filter((player) => player.type === "npc")
+        .findIndex((player) => player.id === voter.id);
+
+      const keywords = roleKeywords[Math.max(0, npcIndex)] ?? roleKeywords[0];
+
+      const relevantTerms = keywords.filter(
+        (keyword) => wordSet.has(keyword)
+      ).length;
+
+      const hasReasoning =
+        wordSet.has("because") || wordSet.has("therefore");
+
+      const hasEnoughDetail = words.length >= 18;
+
+      const hasAction = [
+        "negotiate",
+        "compare",
+        "research",
+        "review",
+        "reduce",
+        "increase",
+        "plan",
+        "monitor",
+        "communicate",
+        "invest",
+        "switch",
+        "develop",
+        "implement",
+        "improve",
+        "manage",
+      ].some((word) => wordSet.has(word));
+
+      // Each NPC weighs their own area of expertise, plus clarity and reasoning.
+      const score =
+        relevantTerms * 2 +
+        Number(hasReasoning) +
+        Number(hasEnoughDetail) +
+        Number(hasAction);
+
+      // A score of 3 or more is a positive recommendation.
+      const choice: VoteChoice = score >= 3 ? "approve" : "reject";
+
+      return { voterId: voter.id, choice };
+    });
+  }
+
+  function submitPresentation(answer: string) {
+    if (!currentScenario || !activePlayer || !answer.trim()) return;
+
+    setIsVoting(true);
+    setVoteResult(null);
+
+    const npcVoters = players.filter(
+      (player) => player.id !== activePlayer.id && player.type === "npc"
+    );
+
+    const generatedVotes = createNpcVotes(answer.trim(), npcVoters);
+
+    window.setTimeout(() => {
+      const approveCount = generatedVotes.filter(
+        (vote) => vote.choice === "approve"
+      ).length;
+
+      setVoteResult({
+        votes: generatedVotes,
+        approved: approveCount > generatedVotes.length / 2,
+      });
+
+      setIsVoting(false);
+    }, 1400);
+  }
+
+  function submitHumanVote(choice: VoteChoice) {
+    if (
+      !currentScenario ||
+      activePlayer?.type !== "npc" ||
+      !humanPlayer ||
+      isVoting ||
+      voteResult
+    ) {
+      return;
+    }
+
+    setIsVoting(true);
+
+    const npcVoters = players.filter(
+      (player) => player.type === "npc" && player.id !== activePlayer.id
+    );
+
+    const npcVotes = createNpcVotes(
+      currentScenario.npcAnswer,
+      npcVoters
+    );
+
+    const allVotes: Vote[] = [
+      ...npcVotes,
+      { voterId: humanPlayer.id, choice },
+    ];
+
+    window.setTimeout(() => {
+      const approveCount = allVotes.filter(
+        (vote) => vote.choice === "approve"
+      ).length;
+
+      setVoteResult({
+        votes: allVotes,
+        approved: approveCount > allVotes.length / 2,
+      });
+
+      setIsVoting(false);
+    }, 1400);
+  }
+
+  function continueAfterVoting() {
+    if (!voteResult || !currentScenario || !activePlayer) return;
+
+    if (!voteResult.approved) {
+      // Save the rejected scenario for the player's next turn.
+      setPendingRetry({
+        playerId: activePlayer.id,
+        scenario: currentScenario,
+      });
+    } else {
+      // Clear any previous retry after the player passes.
+      setPendingRetry((previous) =>
+        previous?.playerId === activePlayer.id ? null : previous
+      );
+    }
+
+    // Move to the next player without changing the rejected player's position.
+    finishTurn();
+  }
+
+  // Admin testing function: simulate a rejected scenario.
+  function simulateRejectedScenario(playerId: string, scenarioId: string) {
+    const selectedScenario = scenarios.find(
+      (scenario) => scenario.id === scenarioId
+    );
+
+    if (!selectedScenario) return;
+
+    setPendingRetry({
+      playerId,
+      scenario: selectedScenario,
+    });
+  }
+
+  // Admin testing function: clear the pending retry.
+  function clearPendingRetry() {
+    setPendingRetry(null);
+  }
+
+  function applyAdminPosition(playerId: string, destination: number) {
+    const selectedPlayer = players.find(
+      (player) => player.id === playerId
+    );
+
+    if (
+      !selectedPlayer ||
+      !Number.isInteger(destination) ||
+      destination < BOARD_START_POSITION ||
+      destination > BOARD_FINISH_POSITION ||
+      isRolling ||
+      isMoving
+    ) {
+      return;
+    }
+
+    const isNewFinish =
+      destination === BOARD_FINISH_POSITION &&
+      selectedPlayer.status !== "finished";
+
+    const isLeavingFinish =
+      destination !== BOARD_FINISH_POSITION &&
+      selectedPlayer.status === "finished";
+
+    const nextFinishOrder =
+      Math.max(
+        0,
+        ...players.map((player) => player.finishOrder ?? 0)
+      ) + 1;
+
+    const updatedPlayers = players.map((player) => {
+      if (player.id !== playerId) return player;
+
+      return {
+        ...player,
+        position: destination,
+        status:
+          destination === BOARD_FINISH_POSITION
+            ? "finished" as const
+            : "playing" as const,
+        finishOrder: isNewFinish
+          ? nextFinishOrder
+          : isLeavingFinish
+            ? null
+            : player.finishOrder,
+        completedPaths: isNewFinish
+          ? player.completedPaths + 1
+          : isLeavingFinish
+            ? Math.max(0, player.completedPaths - 1)
+            : player.completedPaths,
+      };
+    });
+
+    dispatch({
+      type: "SET_PLAYERS",
+      players: updatedPlayers,
+    });
+
+    // If the active player is forced to finish, hand control to the next
+    // unfinished player. The final-results overlay appears when everyone is done.
+    if (
+      selectedPlayer.id === activePlayer?.id &&
+      destination === BOARD_FINISH_POSITION
+    ) {
+      const nextIndex = updatedPlayers.findIndex(
+        (player) => player.status !== "finished"
+      );
+
+      setCurrentScenario(null);
+      setShowScenarioPopup(false);
+      setShowPresentation(false);
+      setIsVoting(false);
+      setVoteResult(null);
+      setDiceResult(null);
+      setNextPosition(null);
+      setPendingRetry(null);
+
+      dispatch({
+        type: "SET_TURN",
+        playerIndex: nextIndex,
+        incrementSequence: true,
+      });
+    }
+  }
+
+  function resetAdminPlayer(playerId: string) {
+    const resetIndex = players.findIndex(
+      (player) => player.id === playerId
+    );
+
+    dispatch({
+      type: "SET_PLAYERS",
+      players: players.map((player) =>
+        player.id === playerId
+          ? {
+              ...player,
+              position: BOARD_START_POSITION,
+              status: "playing",
+              finishOrder: null,
+              completedPaths: 0,
+            }
+          : player
+      ),
+    });
+
+    if (resetIndex >= 0) {
+      dispatch({
+        type: "SET_TURN",
+        playerIndex: resetIndex,
+        incrementSequence: true,
+      });
+      setCurrentScenario(null);
+      setShowScenarioPopup(false);
+      setShowPresentation(false);
+      setIsVoting(false);
+      setVoteResult(null);
+      setDiceResult(null);
+      setNextPosition(null);
+      setPendingRetry(null);
+    }
+  }
+
+  function restartGame() {
+    const freshPlayers = initialGameState.players.map(
+      (player) => ({ ...player })
+    );
+
+    const firstHuman = freshPlayers.findIndex(
+      (player) => player.type === "human"
+    );
+
+    dispatch({
+      type: "RESET_GAME",
+      players: freshPlayers,
+      currentPlayerIndex: firstHuman >= 0 ? firstHuman : 0,
+    });
+
+    npcTurnStartedRef.current = null;
+    setGameBoardPlots(createScenarioBoard());
+    setInvestmentMarket(createInvestmentMarket());
+    setInvestmentModal(null);
+    setBusinessModal(null);
+
+    setDiceResult(null);
+    setNextPosition(null);
+    setIsRolling(false);
+    setIsMoving(false);
+
+    setCurrentScenario(null);
+    setShowScenarioPopup(false);
+    setShowPresentation(false);
+    setPlotNotice(null);
+
+    setIsVoting(false);
+    setVoteResult(null);
+    setPendingRetry(null);
+
+  }
+
+  function continueToPresentation() {
+    setShowScenarioPopup(true);
+    setShowPresentation(true);
+  }
+
+  function reopenScenario() {
+    setShowScenarioPopup(true);
+  }
+
+  function backToScenario() {
+    setShowPresentation(false);
+    setShowScenarioPopup(true);
+  }
+
+  function closePresentation() {
+    setShowPresentation(false);
+    setShowScenarioPopup(false);
+  }
+
+  return (
+    <main
+      className="nq-game-shell h-screen w-screen overflow-hidden bg-[#0B1220] p-2 sm:p-3"
+    >
+      {/* GAME HEADER */}
+      <header className="mb-2 flex h-[65px] items-center justify-between gap-4 px-2">
+        <div>
+          <p className="text-[10px] font-black tracking-[0.25em] text-amber-400">
+            NIAGAQUEST
+          </p>
+
+          <h1 className="text-2xl font-black tracking-tight text-white">
+            Business Adventure
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBusinessModal({ mode: "portfolio" })}
+            className="rounded-lg border border-violet-300/50 bg-violet-400/15 px-3 py-2 text-xs font-bold text-violet-100 transition hover:bg-violet-400/25"
+          >
+            Businesses
+          </button>
+          <button
+            type="button"
+            onClick={() => setInvestmentModal({ mode: "portfolio" })}
+            className="rounded-lg border border-emerald-300/50 bg-emerald-400/15 px-3 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-400/25"
+          >
+            Portfolio
+          </button>
+          <a
+            href="/admin"
+            className="rounded-lg border border-[#B67DDB] bg-[#B67DDB] px-3 py-2 text-xs font-bold text-[#292D62] transition hover:bg-[#A66ACD]"
+          >
+            Admin Dashboard ↗
+          </a>
+
+          <TurnIndicator
+            player={allPlayersFinished ? undefined : activePlayer}
+            round={round}
+            gameStatus={gameStatus}
+          />
+        </div>
+      </header>
+
+      {/* MAIN GAME BOARD */}
+      <div className="h-[calc(100%-77px)] min-h-0">
+        <GameBoard
+          plots={gameBoardPlots}
+          players={players}
+          businessOwnerships={businessOwnerships}
+          currentPlayerIndex={currentPlayerIndex}
+          diceResult={diceResult}
+          nextPosition={nextPosition}
+          isRolling={isRolling}
+          isMoving={isMoving}
+          round={round}
+          gameStatus={gameStatus}
+          onRollDice={() => rollDice(false)}
+        />
+      </div>
+
+      {/* PLOT EFFECT FEEDBACK */}
+      {plotNotice && <PlotNotification notice={plotNotice} />}
+
+      {investmentModal && (
+        <InvestmentModal
+          mode={investmentModal.mode}
+          marketEntry={investmentModal.marketEntry}
+          market={investmentMarket}
+          players={players}
+          activePlayerId={activePlayer?.id}
+          onBuy={buyInvestmentShares}
+          onClose={closeInvestmentModal}
+        />
+      )}
+
+      {businessModal && (
+        <BusinessOpportunityModal
+          mode={businessModal.mode}
+          businessId={businessModal.businessId}
+          players={players}
+          ownerships={businessOwnerships}
+          activePlayerId={activePlayer?.id}
+          onBuy={buyBusiness}
+          onClose={closeBusinessModal}
+        />
+      )}
+
+      {/* SCENARIO POPUP */}
+      {currentScenario && showScenarioPopup && (
+        <ScenarioPopup
+          scenario={currentScenario}
+          isBackground={showPresentation}
+          onContinue={continueToPresentation}
+          onHide={() => setShowScenarioPopup(false)}
+        />
+      )}
+
+      {/* REOPEN TAB */}
+      {currentScenario &&
+        !showPresentation &&
+        !showScenarioPopup && (
+          <button
+            type="button"
+            onClick={reopenScenario}
+            className="fixed bottom-5 left-5 z-50 flex max-w-[min(340px,calc(100vw-2.5rem))] items-center gap-3 rounded-xl border border-slate-500/80 bg-[#172438] px-4 py-3 text-left shadow-2xl transition hover:border-amber-300/80 hover:bg-[#202D40] focus:outline-none focus:ring-2 focus:ring-amber-300"
+            aria-label="Reopen current business scenario"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/30 bg-amber-400/10 text-lg text-amber-300">
+              ▤
+            </span>
+
+            <span className="min-w-0">
+              <span className="block text-[9px] font-black tracking-[0.15em] text-amber-300">
+                SCENARIO MINIMISED
+              </span>
+
+              <span className="block truncate text-sm font-bold text-white">
+                {currentScenario.title}
+              </span>
+            </span>
+
+            <span className="ml-1 text-xs font-bold text-slate-300">
+              Open ↗
+            </span>
+          </button>
+        )}
+
+      {/* PRESENTATION PANEL */}
+      {currentScenario && showPresentation && (
+        <PresentationPanel
+          scenario={currentScenario}
+          playerName={activePlayer.name}
+          onSubmit={submitPresentation}
+          isVoting={isVoting}
+          voteResult={voteResult}
+          voterNames={Object.fromEntries(
+            players.map((player) => [player.id, player.name])
+          )}
+          isNpcPresenter={activePlayer.type === "npc"}
+          npcAnswer={currentScenario.npcAnswer}
+          onHumanVote={submitHumanVote}
+          onContinue={continueAfterVoting}
+          onBack={backToScenario}
+          onClose={closePresentation}
+          microphoneEnabled={microphoneEnabled}
+        />
+      )}
+
+      {/* FINAL RESULTS */}
+      {allPlayersFinished && (
+        <FinalResults
+          players={players}
+          investmentMarket={investmentMarket}
+          businessOwnerships={businessOwnerships}
+          onRestart={restartGame}
+        />
+      )}
+    </main>
+  );
+}
