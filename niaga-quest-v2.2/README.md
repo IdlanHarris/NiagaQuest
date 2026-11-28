@@ -26,7 +26,7 @@ Open `http://localhost:3000`.
 - Board allocation updated to 13 Scenario, 8 Investment, 6 Business Opportunity, 4 Reward and 4 Penalty plots.
 - Normal plot category removed.
 - Two new unique scenarios added to support the 13 scenario spaces.
-- Business Opportunity plots are currently board placeholders. Business ownership, operating costs and income mechanics are scheduled for Part 4.
+- Business Opportunity plots support player ownership, recurring net income, NPC purchasing and an ownership portfolio (Part 4).
 - Plot colours have been differentiated with high-contrast foreground text while retaining the existing indigo/purple visual direction.
 - Each new game randomly assigns 13 unique scenarios to the 13 scenario plots.
 - Each new game randomly assigns 8 unique Malaysian companies to the 8 investment plots; company assignment and fictional share prices remain fixed during that game.
@@ -77,3 +77,30 @@ Business income values are net of routine operating costs. No rent is charged wh
 - Finish bonuses reward race progress without overriding the strategy/economy: 1st +10, 2nd +8, 3rd +6, 4th +4, 5th +2.
 - Final ranking uses total score; ties are broken by higher net worth, then earlier finish order.
 - The results screen shows the champion, score breakdown, final net worth and remaining cash.
+
+
+## v2.2.3 Part 6 — Readability and NPC Evaluation
+
+- Removed the remaining starter-template dark-mode inversion classes from the landing page; NiagaQuest continues with one fixed colour palette.
+- Brightened the primary scenario/presentation action buttons and adjusted their label colours for stronger contrast.
+- Improved the NPC vote prompt and final-result confirmation panels with brighter surfaces and light text.
+- Replaced basic NPC vote keyword counting with role-aware evaluation across business relevance, practical actions, reasoning, detail, measurability and risk planning. This remains a deterministic heuristic, not an AI language model.
+- QR review: the current lobby supports a local room code and local player list, but no QR join flow. The Phase 2 change log records removal of a hard-coded Christy Ng test QR from the generic scenario popup; it does not document a completed player-scanning feature. A real QR join flow requires a shareable room URL and multiplayer room/session backend.
+
+## Part 6 — Readability and Business References
+- Primary scenario and presentation actions use white text on a saturated orchid button.
+- NPC voting prompt and result confirmation surfaces have brighter indigo backgrounds.
+- Scenario Business Insight includes a link to the intentionally empty Business References page at `/references`. No QR code or player-joining workflow is included.
+- NPC evaluation is role-aware and rule-based.
+
+## Part 7 — Admin content editor
+The Admin Console now includes a Plot & Content Editor for all 35 board plots and the scenario bank. Plot titles/descriptions and reward/penalty effects can be edited; scenario titles, descriptions, questions and NPC sample answers can also be edited. Save Content stores the configuration in this browser's local storage. Refresh or start the game page to apply saved content. This remains a local prototype feature and does not synchronize across devices.
+
+### Part 9 — Expanded Investment Market
+
+Each existing Investment plot offers three randomly selected local companies. Players choose one company and purchase any valid whole-share quantity. The company catalogue includes additional Malaysian brands, with distinct monogram-based visual identities. All share prices and dividends are fictional gameplay values, not real securities or financial advice. See `V2.2.3-PART9-UPDATE.md`.
+
+
+## Part 10 update
+
+See `V2.2.3-PART10-UPDATE.md` for improved plot text readability, NPC proposal evaluation, and NPC investment/business decision rules.

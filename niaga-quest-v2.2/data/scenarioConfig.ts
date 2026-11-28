@@ -10,19 +10,21 @@ import { boardPlots, type BoardPlot } from "@/lib/board";
  * tests to make the shuffle deterministic.
  */
 export function createScenarioBoard(
-  random: () => number = Math.random
+  random: () => number = Math.random,
+  sourcePlots: BoardPlot[] = boardPlots,
+  sourceScenarios: Scenario[] = scenarios
 ): BoardPlot[] {
-  const scenarioPlotCount = boardPlots.filter(
+  const scenarioPlotCount = sourcePlots.filter(
     (plot) => plot.type === "scenario"
   ).length;
 
-  if (scenarios.length < scenarioPlotCount) {
+  if (sourceScenarios.length < scenarioPlotCount) {
     throw new Error(
-      `Not enough scenarios: ${scenarioPlotCount} required, ${scenarios.length} available.`
+      `Not enough scenarios: ${scenarioPlotCount} required, ${sourceScenarios.length} available.`
     );
   }
 
-  const shuffledScenarios: Scenario[] = [...scenarios];
+  const shuffledScenarios: Scenario[] = [...sourceScenarios];
 
   for (let index = shuffledScenarios.length - 1; index > 0; index -= 1) {
     const swapIndex = Math.floor(random() * (index + 1));
@@ -34,7 +36,7 @@ export function createScenarioBoard(
 
   let scenarioIndex = 0;
 
-  return boardPlots.map((plot) => {
+  return sourcePlots.map((plot) => {
     if (plot.type !== "scenario") {
       return { ...plot };
     }

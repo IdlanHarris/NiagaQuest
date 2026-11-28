@@ -334,9 +334,9 @@ export default function PresentationPanel({
           )}
 
           {isNpcPresenter && !isVoting && !voteResult && (
-            <section className="rounded-xl border border-amber-300/30 bg-amber-300/5 p-4">
-              <p className="text-sm font-bold text-[#292D62]">Your vote</p>
-              <p className="mt-1 text-xs text-[#42478B]">
+            <section className="rounded-xl border border-[#D9B2F0] bg-[#646BB0] p-4 shadow-inner">
+              <p className="text-sm font-bold text-white">Your vote</p>
+              <p className="mt-1 text-sm leading-relaxed text-white">
                 Do you think this solution should pass the scenario?
               </p>
 
@@ -441,8 +441,8 @@ export default function PresentationPanel({
                 </p>
               </section>
 
-              <div className="rounded-xl border border-amber-300/30 bg-amber-300/10 p-4 text-center">
-                <p className="text-sm font-semibold text-[#292D62]">
+              <div className="rounded-xl border border-[#D9B2F0] bg-[#646BB0] p-4 text-center">
+                <p className="text-sm font-semibold leading-relaxed text-white">
                   NPCs are not required to agree to continue. The human player
                   must confirm before the next turn begins.
                 </p>
@@ -450,7 +450,7 @@ export default function PresentationPanel({
                 <button
                   type="button"
                   onClick={onContinue}
-                  className="mt-4 w-full rounded-lg bg-amber-400 px-5 py-3 text-sm font-black text-slate-950 transition hover:bg-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-200 focus:ring-offset-2 focus:ring-offset-[#172438]"
+                  className="nq-action-button mt-4 w-full rounded-lg border-2 border-white/90 bg-[#8E4DB8] px-5 py-3 text-sm font-black text-white shadow-md transition hover:border-white hover:bg-[#A566CB] focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#646BB0]"
                 >
                   Agree &amp; Continue
                 </button>

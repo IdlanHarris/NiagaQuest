@@ -23,9 +23,11 @@ import { malaysianCompanies } from "@/data/malaysianCompanies";
 import {
   BOARD_FINISH_POSITION,
   BOARD_START_POSITION,
+  type BoardPlot,
 } from "@/lib/board";
 import { scenarios } from "@/lib/scenarios";
 import { createScenarioBoard } from "@/data/scenarioConfig";
+import { loadEditableContent } from "@/data/adminContent";
 import { BUSINESS_OPPORTUNITIES, BUSINESS_NPC_MINIMUM_CASH_RESERVE } from "@/data/businessConfig";
 import {
   clampBoardPosition,
@@ -76,13 +78,14 @@ export default function GamePage() {
   const [showScenarioPopup, setShowScenarioPopup] = useState(true);
   const [showPresentation, setShowPresentation] = useState(false);
   const [plotNotice, setPlotNotice] = useState<PlotNotice | null>(null);
-  const [gameBoardPlots, setGameBoardPlots] = useState(() => createScenarioBoard());
+  const [editableContent] = useState(() => loadEditableContent());
+  const [gameBoardPlots, setGameBoardPlots] = useState<BoardPlot[]>(editableContent.plots);
   const [investmentMarket, setInvestmentMarket] = useState<InvestmentMarketEntry[]>(
     () => createInvestmentMarket()
   );
   const [investmentModal, setInvestmentModal] = useState<{
     mode: "market" | "portfolio";
-    marketEntry?: InvestmentMarketEntry;
+    marketEntries?: InvestmentMarketEntry[];
   } | null>(null);
   const [businessModal, setBusinessModal] = useState<{
     mode: "purchase" | "portfolio";
@@ -102,6 +105,18 @@ export default function GamePage() {
   const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
 
   const activePlayer = players[currentPlayerIndex];
+
+  // Randomise scenario assignments in the browser after mount. This avoids
+  // calling Math.random() during Next.js static prerendering.
+  useEffect(() => {
+    setGameBoardPlots(
+      createScenarioBoard(
+        Math.random,
+        editableContent.plots,
+        editableContent.scenarios
+      )
+    );
+  }, [editableContent]);
 
   const humanPlayer = players.find(
     (player) => player.type === "human"
@@ -172,6 +187,7 @@ export default function GamePage() {
         playerId?: string;
         destination?: number;
         scenarioId?: string;
+        outcome?: "all-reject" | "majority-reject" | "split" | "majority-approve" | "all-approve";
       };
 
       try {
@@ -191,13 +207,10 @@ export default function GamePage() {
         case "reset-player":
           if (command.playerId) resetAdminPlayer(command.playerId);
           break;
-        case "simulate-retry":
-          if (command.playerId && command.scenarioId) {
-            simulateRejectedScenario(command.playerId, command.scenarioId);
+        case "simulate-vote-result":
+          if (command.scenarioId && command.outcome) {
+            simulateVotingOutcome(command.scenarioId, command.outcome);
           }
-          break;
-        case "clear-retry":
-          clearPendingRetry();
           break;
         case "toggle-microphone":
           setMicrophoneEnabled((enabled) => !enabled);
@@ -335,9 +348,10 @@ export default function GamePage() {
   }
 
   async function resolveInvestmentPlot(plotId: number): Promise<boolean> {
-    const marketEntry = investmentMarket.find((entry) => entry.plotId === plotId);
+    const marketEntries = investmentMarket.filter((entry) => entry.plotId === plotId);
+    const marketEntry = marketEntries[0];
 
-    if (!marketEntry) {
+    if (!marketEntries.length || !marketEntry) {
       await showPlotResult({
         title: "Investment market unavailable",
         description: "The company market could not be loaded. Please restart the game.",
@@ -350,32 +364,52 @@ export default function GamePage() {
     }
 
     if (activePlayer?.type === "human") {
-      setInvestmentModal({ mode: "market", marketEntry });
+      setInvestmentModal({ mode: "market", marketEntries });
       return false;
     }
 
     if (activePlayer?.type === "npc") {
+      // NPCs choose the cheapest available company they can still afford and hold.
+      const rankedMarketEntries = [...marketEntries].sort((a, b) => a.sharePrice - b.sharePrice);
+      const npcMarketEntry = rankedMarketEntries.find((entry) => {
+        const existingHolding = activePlayer.investments.find((item) => item.companyId === entry.companyId);
+        return activePlayer.money >= entry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES &&
+          (existingHolding?.shares ?? 0) + INVESTMENT_NPC_AUTO_PURCHASE_SHARES <= INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER;
+      }) ?? rankedMarketEntries[0];
       const holding = activePlayer.investments.find(
-        (item) => item.companyId === marketEntry.companyId
+        (item) => item.companyId === npcMarketEntry.companyId
       );
       const ownedShares = holding?.shares ?? 0;
-      const canPurchase =
-        activePlayer.money >= marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES &&
-        ownedShares + INVESTMENT_NPC_AUTO_PURCHASE_SHARES <= INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER;
-      const companyName = malaysianCompanies.find((company) => company.id === marketEntry.companyId)?.shortName ?? marketEntry.companyId;
+      const cashReserve = Math.max(
+        BUSINESS_NPC_MINIMUM_CASH_RESERVE,
+        Math.round(activePlayer.money * 0.2)
+      );
+      const availableInvestmentCash = Math.max(0, activePlayer.money - cashReserve);
+      const preferredShares = activePlayer.money >= 1800 && ownedShares < 250
+        ? INVESTMENT_NPC_AUTO_PURCHASE_SHARES * 2
+        : INVESTMENT_NPC_AUTO_PURCHASE_SHARES;
+      const affordableShares = Math.floor(availableInvestmentCash / npcMarketEntry.sharePrice);
+      const sharesToBuy = Math.min(
+        preferredShares,
+        affordableShares,
+        INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER - ownedShares
+      );
+      const canPurchase = sharesToBuy >= INVESTMENT_NPC_AUTO_PURCHASE_SHARES;
+      const companyName = malaysianCompanies.find((company) => company.id === npcMarketEntry.companyId)?.shortName ?? npcMarketEntry.companyId;
 
       if (canPurchase) {
+        const purchaseCost = npcMarketEntry.sharePrice * sharesToBuy;
         dispatch({
           type: "BUY_INVESTMENT_SHARES",
           playerId: activePlayer.id,
-          companyId: marketEntry.companyId,
-          sharePrice: marketEntry.sharePrice,
-          shares: INVESTMENT_NPC_AUTO_PURCHASE_SHARES,
+          companyId: npcMarketEntry.companyId,
+          sharePrice: npcMarketEntry.sharePrice,
+          shares: sharesToBuy,
         });
         await showPlotResult({
           title: "NPC investment completed",
-          description: `${activePlayer.name} automatically purchased ${INVESTMENT_NPC_AUTO_PURCHASE_SHARES} shares in ${companyName} for RM${(marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES).toLocaleString("en-MY")} (RM${marketEntry.sharePrice} per share).`,
-          moneyChange: -(marketEntry.sharePrice * INVESTMENT_NPC_AUTO_PURCHASE_SHARES),
+          description: `${activePlayer.name} selected the lowest-priced available company and purchased ${sharesToBuy} shares in ${companyName} for RM${purchaseCost.toLocaleString("en-MY")}, keeping RM${(activePlayer.money - purchaseCost).toLocaleString("en-MY")} in cash.`,
+          moneyChange: -purchaseCost,
           scoreChange: 0,
           movementChange: 0,
           kind: "investment",
@@ -383,7 +417,7 @@ export default function GamePage() {
       } else {
         const reason = ownedShares >= INVESTMENT_MAX_SHARES_PER_COMPANY_PER_PLAYER
           ? "the maximum holding of 1,000 shares has been reached"
-          : `there is not enough cash to purchase ${INVESTMENT_NPC_AUTO_PURCHASE_SHARES} shares`;
+          : `buying at least ${INVESTMENT_NPC_AUTO_PURCHASE_SHARES} shares would reduce its cash reserve too far`;
         await showPlotResult({
           title: "NPC did not invest",
           description: `${activePlayer.name} could not purchase shares because ${reason}.`,
@@ -421,12 +455,26 @@ export default function GamePage() {
       return false;
     }
 
-    const canNpcPurchase = activePlayer.money - business.purchasePrice >= BUSINESS_NPC_MINIMUM_CASH_RESERVE;
+    const projectedCash = activePlayer.money - business.purchasePrice;
+    const cashReserve = Math.max(
+      BUSINESS_NPC_MINIMUM_CASH_RESERVE,
+      Math.round(activePlayer.money * 0.2)
+    );
+    const paybackRounds = business.netIncomePerRound > 0
+      ? business.purchasePrice / business.netIncomePerRound
+      : Number.POSITIVE_INFINITY;
+    const alreadyOwnsBusiness = businessOwnerships.some(
+      (ownership) => ownership.ownerPlayerId === activePlayer.id
+    );
+    const canNpcPurchase =
+      projectedCash >= cashReserve &&
+      paybackRounds <= 6 &&
+      (!alreadyOwnsBusiness || activePlayer.money >= business.purchasePrice * 2.5);
     if (canNpcPurchase) {
       dispatch({ type: "BUY_BUSINESS", playerId: activePlayer.id, businessId: business.id });
       await showPlotResult({
         title: `${activePlayer.name} purchased ${business.name}`,
-        description: `${activePlayer.name} paid RM${business.purchasePrice.toLocaleString("en-MY")} and will receive RM${business.netIncomePerRound.toLocaleString("en-MY")} net income after each completed round.`,
+        description: `${activePlayer.name} paid RM${business.purchasePrice.toLocaleString("en-MY")} for an estimated ${paybackRounds.toFixed(1)}-round payback and will receive RM${business.netIncomePerRound.toLocaleString("en-MY")} net income after each completed round.`,
         moneyChange: -business.purchasePrice,
         scoreChange: 0,
         movementChange: 0,
@@ -435,7 +483,7 @@ export default function GamePage() {
     } else {
       await showPlotResult({
         title: `${activePlayer.name} passed on the business`,
-        description: `The purchase costs RM${business.purchasePrice.toLocaleString("en-MY")}. NPCs keep a minimum cash reserve of RM${BUSINESS_NPC_MINIMUM_CASH_RESERVE.toLocaleString("en-MY")} and did not have enough available funds.`,
+        description: `The purchase costs RM${business.purchasePrice.toLocaleString("en-MY")}. ${activePlayer.name} kept a cash reserve of RM${cashReserve.toLocaleString("en-MY")} and only purchases businesses with a payback period of six rounds or less.`,
         moneyChange: 0,
         scoreChange: 0,
         movementChange: 0,
@@ -462,14 +510,13 @@ export default function GamePage() {
     if (shouldFinishTurn) finishTurn();
   }
 
-  function buyInvestmentShares(shares: number) {
-    if (!investmentModal?.marketEntry || !activePlayer) return;
-
+  function buySelectedInvestmentShares(companyId: string, sharePrice: number, shares: number) {
+    if (!activePlayer) return;
     dispatch({
       type: "BUY_INVESTMENT_SHARES",
       playerId: activePlayer.id,
-      companyId: investmentModal.marketEntry.companyId,
-      sharePrice: investmentModal.marketEntry.sharePrice,
+      companyId,
+      sharePrice,
       shares,
     });
   }
@@ -490,7 +537,7 @@ export default function GamePage() {
 
     // Scenario plots pause the turn and open the scenario popup.
     if (landedPlot.type === "scenario") {
-      const existingScenario = scenarios.find(
+      const existingScenario = editableContent.scenarios.find(
         (scenario) => scenario.id === landedPlot.scenarioId
       );
 
@@ -572,7 +619,7 @@ export default function GamePage() {
         const finalPlot = gameBoardPlots[finalPosition - 1];
 
         if (finalPlot?.type === "scenario") {
-          const matchedScenario = scenarios.find(
+          const matchedScenario = editableContent.scenarios.find(
             (scenario) => scenario.id === finalPlot.scenarioId
           );
 
@@ -685,67 +732,105 @@ export default function GamePage() {
   });
 
   function createNpcVotes(answer: string, npcVoters: typeof players): Vote[] {
-    const words = answer.toLowerCase().match(/[a-z]+/g) ?? [];
+    const normalized = answer.toLowerCase();
+    const words = normalized.match(/[a-z]+/g) ?? [];
     const wordSet = new Set(words);
 
-    const roleKeywords = [
-      // Finance
-      ["cost", "budget", "profit", "supplier", "negotiate", "expense", "price"],
-      // Marketing and customers
-      ["customer", "quality", "satisfaction", "market", "feedback", "brand", "sales"],
-      // Operations
-      ["implement", "process", "staff", "resource", "step", "operation", "manage"],
-      // Innovation
-      ["innovation", "technology", "creative", "new", "different", "develop", "improve"],
-      // Sustainability
-      ["sustainability", "environment", "waste", "ethical", "long", "responsible", "community"],
+    // Each NPC evaluates the proposal from a distinct business perspective.
+    // Scores are deterministic so the same proposal and game state produce
+    // consistent votes, while different NPC roles can reasonably disagree.
+    const profiles = [
+      {
+        role: "Finance",
+        focus: ["cost", "budget", "profit", "cash", "price", "expense", "margin", "revenue", "afford", "saving", "fund"],
+        threshold: 5,
+      },
+      {
+        role: "Customer and Marketing",
+        focus: ["customer", "quality", "satisfaction", "market", "feedback", "brand", "sales", "loyalty", "service", "demand", "communicate"],
+        threshold: 4,
+      },
+      {
+        role: "Operations",
+        focus: ["supplier", "inventory", "process", "staff", "resource", "operation", "delivery", "schedule", "capacity", "manage", "workflow"],
+        threshold: 4,
+      },
+      {
+        role: "Innovation",
+        focus: ["innovation", "technology", "creative", "digital", "automate", "develop", "improve", "alternative", "online", "design", "adapt"],
+        threshold: 4,
+      },
+      {
+        role: "Sustainability and Risk",
+        focus: ["sustainability", "environment", "waste", "ethical", "responsible", "community", "risk", "backup", "long-term", "resilient", "contingency"],
+        threshold: 4,
+      },
     ];
+
+    const actionPattern = /\b(negotiate|compare|research|review|reduce|increase|plan|monitor|communicate|invest|switch|develop|implement|improve|manage|prioritise|prioritize|source|forecast|train|coordinate|diversify|test|track|prepare|identify|contact|reassess|allocate)\b/;
+    const sequencePattern = /\b(first|next|then|after|before|if|when|once|until)\b/;
+    const reasoningPattern = /\b(because|therefore|so that|in order to|this means|as a result|to ensure)\b/;
+    const evidencePattern = /\b(data|survey|feedback|research|estimate|record|report|measure|compare|track|review)\b/;
+    const measurablePattern = /\b(percent|percentage|weekly|daily|monthly|per day|per week|within|target|budget|timeline|deadline|at least|maximum|minimum|rm\s?\d+)\b/;
+    const contingencyPattern = /\b(backup|alternative|contingency|risk|unless|in case|emergency|supplier|fallback|monitor)\b/;
+    const customerPattern = /\b(customer|client|buyer|consumer|service|satisfaction|feedback|communicate|inform)\b/;
+    const financePattern = /\b(cost|budget|cash|price|profit|revenue|expense|fund|afford|saving|margin)\b/;
+    const vagueOrRiskyPattern = /\b(guaranteed profit|ignore customers|ignore feedback|do nothing|spend everything|no risk|without checking)\b/;
 
     return npcVoters.map((voter) => {
       const npcIndex = players
         .filter((player) => player.type === "npc")
         .findIndex((player) => player.id === voter.id);
+      const profile = profiles[npcIndex % profiles.length];
 
-      const keywords = roleKeywords[Math.max(0, npcIndex)] ?? roleKeywords[0];
+      const relevantTerms = profile.focus.filter((term) => wordSet.has(term)).length;
+      const hasAction = actionPattern.test(normalized);
+      const hasSequence = sequencePattern.test(normalized);
+      const hasReasoning = reasoningPattern.test(normalized);
+      const hasEvidence = evidencePattern.test(normalized);
+      const hasMeasurableTarget = measurablePattern.test(normalized);
+      const hasContingency = contingencyPattern.test(normalized);
+      const hasCustomerConsideration = customerPattern.test(normalized);
+      const hasFinancialConsideration = financePattern.test(normalized);
+      const isTooBrief = words.length < 12;
+      const isDetailed = words.length >= 28;
+      const containsRiskyClaim = vagueOrRiskyPattern.test(normalized);
 
-      const relevantTerms = keywords.filter(
-        (keyword) => wordSet.has(keyword)
-      ).length;
-
-      const hasReasoning =
-        wordSet.has("because") || wordSet.has("therefore");
-
-      const hasEnoughDetail = words.length >= 18;
-
-      const hasAction = [
-        "negotiate",
-        "compare",
-        "research",
-        "review",
-        "reduce",
-        "increase",
-        "plan",
-        "monitor",
-        "communicate",
-        "invest",
-        "switch",
-        "develop",
-        "implement",
-        "improve",
-        "manage",
-      ].some((word) => wordSet.has(word));
-
-      // Each NPC weighs their own area of expertise, plus clarity and reasoning.
-      const score =
-        relevantTerms * 2 +
+      // Core quality: relevance, actionability, explanation and practical detail.
+      let score =
+        Math.min(relevantTerms, 3) +
+        Number(hasAction) * 2 +
+        Number(hasSequence) +
         Number(hasReasoning) +
-        Number(hasEnoughDetail) +
-        Number(hasAction);
+        Number(hasEvidence) +
+        Number(hasMeasurableTarget) +
+        Number(hasContingency) +
+        Number(isDetailed);
 
-      // A score of 3 or more is a positive recommendation.
-      const choice: VoteChoice = score >= 3 ? "approve" : "reject";
+      // Business perspectives apply different weights to the same proposal.
+      if (profile.role === "Finance") {
+        score += Number(hasFinancialConsideration) * 2;
+        score += Number(hasMeasurableTarget);
+      } else if (profile.role === "Customer and Marketing") {
+        score += Number(hasCustomerConsideration) * 2;
+        score += Number(hasEvidence);
+      } else if (profile.role === "Operations") {
+        score += Number(hasSequence) + Number(hasContingency);
+      } else if (profile.role === "Innovation") {
+        score += Number(/\b(technology|digital|automate|innovate|adapt|alternative|improve)\b/.test(normalized));
+      } else if (profile.role === "Sustainability and Risk") {
+        score += Number(hasContingency) * 2;
+        score += Number(/\b(ethical|environment|community|long-term|sustainable)\b/.test(normalized));
+      }
 
-      return { voterId: voter.id, choice };
+      if (isTooBrief) score -= 3;
+      if (containsRiskyClaim) score -= 3;
+
+      // A proposal that mentions no practical action is unlikely to pass.
+      const hasPracticalPlan = hasAction && (hasSequence || hasReasoning || hasContingency);
+      const approved = score >= profile.threshold && hasPracticalPlan;
+
+      return { voterId: voter.id, choice: approved ? "approve" : "reject" };
     });
   }
 
@@ -836,22 +921,34 @@ export default function GamePage() {
     finishTurn();
   }
 
-  // Admin testing function: simulate a rejected scenario.
-  function simulateRejectedScenario(playerId: string, scenarioId: string) {
-    const selectedScenario = scenarios.find(
-      (scenario) => scenario.id === scenarioId
-    );
+  // Admin testing function: open a controlled voting result for UI and turn-flow checks.
+  function simulateVotingOutcome(
+    scenarioId: string,
+    outcome: "all-reject" | "majority-reject" | "split" | "majority-approve" | "all-approve",
+  ) {
+    const selectedScenario = editableContent.scenarios.find((scenario) => scenario.id === scenarioId);
+    if (!selectedScenario || !activePlayer) return;
 
-    if (!selectedScenario) return;
+    const voters = players.filter((player) => player.id !== activePlayer.id);
+    const total = voters.length;
+    let approveCount = 0;
 
-    setPendingRetry({
-      playerId,
-      scenario: selectedScenario,
-    });
-  }
+    if (outcome === "all-approve") approveCount = total;
+    else if (outcome === "all-reject") approveCount = 0;
+    else if (outcome === "majority-approve") approveCount = Math.floor(total / 2) + 1;
+    else if (outcome === "majority-reject") approveCount = Math.max(0, Math.floor(total / 2));
+    else approveCount = Math.floor(total / 2);
 
-  // Admin testing function: clear the pending retry.
-  function clearPendingRetry() {
+    const votes: Vote[] = voters.map((voter, index) => ({
+      voterId: voter.id,
+      choice: index < approveCount ? "approve" : "reject",
+    }));
+
+    setCurrentScenario(selectedScenario);
+    setShowScenarioPopup(false);
+    setShowPresentation(true);
+    setIsVoting(false);
+    setVoteResult({ votes, approved: approveCount > total / 2 });
     setPendingRetry(null);
   }
 
@@ -993,7 +1090,7 @@ export default function GamePage() {
     });
 
     npcTurnStartedRef.current = null;
-    setGameBoardPlots(createScenarioBoard());
+    setGameBoardPlots(createScenarioBoard(Math.random, editableContent.plots, editableContent.scenarios));
     setInvestmentMarket(createInvestmentMarket());
     setInvestmentModal(null);
     setBusinessModal(null);
@@ -1102,11 +1199,11 @@ export default function GamePage() {
       {investmentModal && (
         <InvestmentModal
           mode={investmentModal.mode}
-          marketEntry={investmentModal.marketEntry}
+          marketEntries={investmentModal.marketEntries ?? []}
           market={investmentMarket}
           players={players}
           activePlayerId={activePlayer?.id}
-          onBuy={buyInvestmentShares}
+          onBuy={buySelectedInvestmentShares}
           onClose={closeInvestmentModal}
         />
       )}

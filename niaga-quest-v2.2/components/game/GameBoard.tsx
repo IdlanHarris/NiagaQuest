@@ -315,7 +315,7 @@ export default function GameBoard({
 
                   {/* PLOT NUMBER */}
                   <div className="flex justify-between items-start gap-1">
-                    <span className="nq-plot__meta text-[8px] sm:text-[10px] font-bold">
+                    <span className="nq-plot__meta text-[9px] sm:text-[11px] font-extrabold">
                       {isStart
                         ? "00"
                         : isFinish
@@ -340,11 +340,11 @@ export default function GameBoard({
                           : getPlotIcon(plot?.type ?? "business")}
                     </p>
 
-                    <p className="nq-plot__title mt-1 line-clamp-2 break-words text-[8px] font-bold leading-tight sm:text-[10px]">
+                    <p className="nq-plot__title mt-1 line-clamp-3 break-words text-[10px] font-extrabold leading-[1.15] sm:text-[12px] md:text-[13px]">
                       {title}
                     </p>
                     {businessOwnerName && (
-                      <p className="mt-1 truncate rounded bg-black/20 px-1 py-0.5 text-[7px] font-black text-emerald-100 sm:text-[8px]">
+                      <p className="mt-1 truncate rounded bg-black/20 px-1 py-0.5 text-[8px] font-black text-emerald-100 sm:text-[9px]">
                         OWNED · {businessOwnerName}
                       </p>
                     )}

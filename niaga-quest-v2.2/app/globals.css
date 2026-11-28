@@ -211,3 +211,19 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Primary actions use a saturated orchid surface with a white, high-contrast label. */
+.nq-action-button {
+  background: #8952B8;
+  color: #FFFFFF;
+}
+
+.nq-action-button:hover {
+  background: #925BC0;
+}
+
+.nq-action-button:disabled {
+  background: #78618F;
+  color: #FFFFFF;
+}

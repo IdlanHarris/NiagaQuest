@@ -90,6 +90,14 @@ export default function ScenarioPopup({
                 <div key={item} className="rounded-lg border border-slate-600/70 bg-[#0D142B] px-3 py-2 text-center text-[10px] font-bold text-slate-200">{item}</div>
               ))}
             </div>
+            <a
+              href="/references"
+              target="_blank"
+              rel="noreferrer"
+              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg border border-[#D9B2F0] bg-[#363B78] px-4 py-2 text-xs font-black text-white transition hover:bg-[#4B508F] focus:outline-none focus:ring-2 focus:ring-[#E8CFF7]"
+            >
+              View Business References ↗
+            </a>
           </section>
 
           {/* Next step */}
@@ -105,7 +113,7 @@ export default function ScenarioPopup({
           <button
             type="button"
             onClick={onContinue}
-            className="w-full rounded-xl bg-amber-400 px-5 py-3.5 text-sm font-black text-slate-950 shadow-lg shadow-amber-950/20 transition hover:bg-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-200 focus:ring-offset-2 focus:ring-offset-[#101B2D]"
+            className="nq-action-button w-full rounded-xl px-5 py-3.5 text-sm font-black shadow-lg transition focus:outline-none focus:ring-2 focus:ring-[#E8C9F8] focus:ring-offset-2 focus:ring-offset-[#292D62]"
           >
             Continue to Presentation →
           </button>

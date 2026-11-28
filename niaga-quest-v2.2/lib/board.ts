@@ -30,7 +30,7 @@ export const boardPlots: BoardPlot[] = [
     id: 1,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 2,
@@ -43,7 +43,7 @@ export const boardPlots: BoardPlot[] = [
     id: 3,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 4,
@@ -70,7 +70,7 @@ export const boardPlots: BoardPlot[] = [
     id: 7,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 8,
@@ -111,7 +111,7 @@ export const boardPlots: BoardPlot[] = [
     id: 13,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 14,
@@ -156,7 +156,7 @@ export const boardPlots: BoardPlot[] = [
     id: 20,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 21,
@@ -196,7 +196,7 @@ export const boardPlots: BoardPlot[] = [
     id: 26,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 27,
@@ -221,7 +221,7 @@ export const boardPlots: BoardPlot[] = [
     id: 30,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 31,
@@ -241,7 +241,7 @@ export const boardPlots: BoardPlot[] = [
     id: 33,
     type: "investment",
     title: "Investment Market",
-    description: "Visit the investment market to purchase shares in the company assigned to this plot.",
+    description: "Visit the investment market and choose from three local Malaysian companies.",
   },
   {
     id: 34,
