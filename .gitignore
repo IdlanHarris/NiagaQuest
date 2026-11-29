@@ -1,1 +1,8 @@
-ZIP/
+# Archive and backup files
+*.zip
+*.rar
+*.7z
+
+# Old project backups
+/archive/
+/backups/
