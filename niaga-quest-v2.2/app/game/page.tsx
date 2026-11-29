@@ -80,9 +80,7 @@ export default function GamePage() {
   const [plotNotice, setPlotNotice] = useState<PlotNotice | null>(null);
   const [editableContent] = useState(() => loadEditableContent());
   const [gameBoardPlots, setGameBoardPlots] = useState<BoardPlot[]>(editableContent.plots);
-  const [investmentMarket, setInvestmentMarket] = useState<InvestmentMarketEntry[]>(
-    () => createInvestmentMarket()
-  );
+  const [investmentMarket, setInvestmentMarket] = useState<InvestmentMarketEntry[]>([]);
   const [investmentModal, setInvestmentModal] = useState<{
     mode: "market" | "portfolio";
     marketEntries?: InvestmentMarketEntry[];
@@ -117,6 +115,10 @@ export default function GamePage() {
       )
     );
   }, [editableContent]);
+
+  useEffect(() => {
+    setInvestmentMarket(createInvestmentMarket());
+  }, []);
 
   const humanPlayer = players.find(
     (player) => player.type === "human"
